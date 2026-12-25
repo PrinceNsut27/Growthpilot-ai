@@ -1,0 +1,532 @@
+{
+  "name": "GrowthPilot AI — Lead Qualification & AI Outreach Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "growthpilot-lead",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "node-webhook-trigger",
+      "name": "1. Webhook - Receive Lead",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [120, 300],
+      "webhookId": "growthpilot-lead-intake"
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.body || $input.first().json;\nconst firstName = String(raw.first_name || '').trim();\nconst email = String(raw.email || '').trim().toLowerCase();\nconst companyName = String(raw.company_name || '').trim();\nconst emailRegex = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$/;\n\nconst missingFields = [];\nif (!firstName) missingFields.push('first_name');\nif (!email) missingFields.push('email');\nif (!companyName) missingFields.push('company_name');\n\nconst errors = [];\nif (missingFields.length > 0) errors.push(`Missing mandatory fields: ${missingFields.join(', ')}`);\nif (email && !emailRegex.test(email)) errors.push(`Invalid email format: ${email}`);\n\nreturn [{\n  json: {\n    execution_id: $execution.id || `exec-${Date.now()}`,\n    is_valid: errors.length === 0,\n    missing_fields: missingFields,\n    validation_errors: errors,\n    lead: {\n      external_lead_id: raw.external_lead_id || null,\n      first_name: firstName,\n      last_name: String(raw.last_name || '').trim(),\n      email,\n      job_title: raw.job_title || null,\n      company_name: companyName,\n      company_domain: raw.company_domain || null,\n      industry: raw.industry || null,\n      employee_count: raw.employee_count ?? null,\n      country: raw.country || null,\n      lead_source: raw.lead_source || 'n8n Webhook',\n      use_case_notes: raw.use_case_notes || '',\n      is_synthetic: raw.is_synthetic !== undefined ? Boolean(raw.is_synthetic) : true\n    }\n  }\n}];"
+      },
+      "id": "node-validate-lead",
+      "name": "2. Code - Validate Lead",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [340, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.is_valid }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "node-if-valid",
+      "name": "3. IF - Is Lead Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [560, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GROWTHPILOT_API_URL || 'http://127.0.0.1:8000' }}/api/v1/workflows/logs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ execution_id: $json.execution_id, workflow_name: 'GrowthPilot Lead Automation', raw_email: $json.lead.email, step_name: 'validate_lead', status: 'validation_failed', error_message: $json.validation_errors.join('; '), metadata: { missing_fields: $json.missing_fields } }) }}"
+      },
+      "id": "node-log-validation-fail",
+      "name": "3b. HTTP - Log Validation Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [780, 520],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_GROWTHPILOT_API_KEY_CREDENTIAL",
+          "name": "GrowthPilot API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'validation_failed', errors: $('2. Code - Validate Lead').item.json.validation_errors }) }}",
+        "options": {
+          "responseCode": 422
+        }
+      },
+      "id": "node-respond-invalid",
+      "name": "3c. Respond - Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1000, 520]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ ($env.GROWTHPILOT_API_URL || 'http://127.0.0.1:8000') + '/api/v1/leads?email=' + encodeURIComponent($json.lead.email) }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "node-check-duplicate",
+      "name": "4. HTTP - Check Duplicate Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [780, 220],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_GROWTHPILOT_API_KEY_CREDENTIAL",
+          "name": "GrowthPilot API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ Array.isArray($json) ? $json.length > 0 : Boolean($json.lead_id) }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "node-if-duplicate",
+      "name": "5. IF - Lead Already Exists?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1000, 220]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GROWTHPILOT_API_URL || 'http://127.0.0.1:8000' }}/api/v1/workflows/logs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ execution_id: $('2. Code - Validate Lead').item.json.execution_id, workflow_name: 'GrowthPilot Lead Automation', raw_email: $('2. Code - Validate Lead').item.json.lead.email, step_name: 'check_duplicate', status: 'skipped_duplicate', metadata: { reason: 'Lead email already exists in backend' } }) }}"
+      },
+      "id": "node-log-duplicate",
+      "name": "5b. HTTP - Log Duplicate Skipped",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1220, 40],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_GROWTHPILOT_API_KEY_CREDENTIAL",
+          "name": "GrowthPilot API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'skipped_duplicate', email: $('2. Code - Validate Lead').item.json.lead.email }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-respond-duplicate",
+      "name": "5c. Respond - Duplicate Skipped",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1440, 40]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GROWTHPILOT_API_URL || 'http://127.0.0.1:8000' }}/api/v1/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('2. Code - Validate Lead').item.json.lead) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "node-create-lead",
+      "name": "6. HTTP - Create Lead in Backend",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1220, 260],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_GROWTHPILOT_API_KEY_CREDENTIAL",
+          "name": "GrowthPilot API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.GROWTHPILOT_API_URL || 'http://127.0.0.1:8000') + '/api/v1/leads/' + $json.lead_id + '/enrich' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "node-enrich-lead",
+      "name": "7. HTTP - Enrich Lead",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1440, 260],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_GROWTHPILOT_API_KEY_CREDENTIAL",
+          "name": "GrowthPilot API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ ($env.GROWTHPILOT_API_URL || 'http://127.0.0.1:8000') + '/api/v1/leads/' + $('6. HTTP - Create Lead in Backend').item.json.lead_id + '/score' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "node-score-lead",
+      "name": "8. HTTP - Score Lead (ICP)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1660, 260],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_GROWTHPILOT_API_KEY_CREDENTIAL",
+          "name": "GrowthPilot API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GROWTHPILOT_API_URL || 'http://127.0.0.1:8000' }}/api/v1/personalization/generate",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ lead_id: $('6. HTTP - Create Lead in Backend').item.json.lead_id, auto_score_if_missing: true }) }}",
+        "options": {
+          "timeout": 45000
+        }
+      },
+      "id": "node-generate-draft",
+      "name": "9. HTTP - Generate AI Outreach Draft",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1880, 260],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 3000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_GROWTHPILOT_API_KEY_CREDENTIAL",
+          "name": "GrowthPilot API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "REPLACE_WITH_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Qualified_Leads_and_Drafts"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "lead_id": "={{ $('6. HTTP - Create Lead in Backend').item.json.lead_id }}",
+            "email": "={{ $('6. HTTP - Create Lead in Backend').item.json.email }}",
+            "company_name": "={{ $('6. HTTP - Create Lead in Backend').item.json.company_name }}",
+            "job_title": "={{ $('6. HTTP - Create Lead in Backend').item.json.job_title }}",
+            "industry": "={{ $('6. HTTP - Create Lead in Backend').item.json.industry }}",
+            "icp_score": "={{ $('8. HTTP - Score Lead (ICP)').item.json.total_score }}",
+            "qualification_category": "={{ $('8. HTTP - Score Lead (ICP)').item.json.qualification_category }}",
+            "draft_id": "={{ $json.draft_id }}",
+            "subject_line": "={{ $json.subject_line }}",
+            "full_email_body": "={{ $json.full_email_body }}",
+            "approval_status": "={{ $json.approval_status }}"
+          }
+        },
+        "options": {}
+      },
+      "id": "node-save-sheets",
+      "name": "10. Google Sheets - Save Lead & Pending Draft",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [2100, 260],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "REPLACE_WITH_GOOGLE_SHEETS_CREDENTIAL",
+          "name": "Google Sheets OAuth2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $('8. HTTP - Score Lead (ICP)').item.json.qualification_category }}",
+              "operation": "equals",
+              "value2": "High Fit"
+            }
+          ]
+        }
+      },
+      "id": "node-if-high-fit",
+      "name": "11. IF - High Fit Lead?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2320, 260]
+    },
+    {
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "#growth-high-fit-leads"
+        },
+        "text": "={{ ':rocket: *High-Fit Lead Ready for Human Review*\\n• *Lead:* ' + $('6. HTTP - Create Lead in Backend').item.json.first_name + ' ' + $('6. HTTP - Create Lead in Backend').item.json.last_name + ' (' + $('6. HTTP - Create Lead in Backend').item.json.job_title + ' at ' + $('6. HTTP - Create Lead in Backend').item.json.company_name + ')\\n• *ICP Score:* ' + $('8. HTTP - Score Lead (ICP)').item.json.total_score + '/100 (' + $('8. HTTP - Score Lead (ICP)').item.json.qualification_category + ')\\n• *Draft Subject:* ' + $('9. HTTP - Generate AI Outreach Draft').item.json.subject_line + '\\n• *Approval Status:* `pending_review` (Approve via PATCH /api/v1/personalization/drafts/' + $('9. HTTP - Generate AI Outreach Draft').item.json.draft_id + '/approval before sending)' }}"
+      },
+      "id": "node-notify-slack",
+      "name": "12. Slack - Notify High-Fit Lead",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [2540, 140],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "slackApi": {
+          "id": "REPLACE_WITH_SLACK_CREDENTIAL",
+          "name": "Slack Bot Token"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GROWTHPILOT_API_URL || 'http://127.0.0.1:8000' }}/api/v1/workflows/logs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ execution_id: $('2. Code - Validate Lead').item.json.execution_id, workflow_name: 'GrowthPilot Lead Automation', lead_id: $('6. HTTP - Create Lead in Backend').item.json.lead_id, raw_email: $('6. HTTP - Create Lead in Backend').item.json.email, step_name: 'complete_workflow', status: 'succeeded', metadata: { score: $('8. HTTP - Score Lead (ICP)').item.json.total_score, qualification_category: $('8. HTTP - Score Lead (ICP)').item.json.qualification_category, draft_id: $('9. HTTP - Generate AI Outreach Draft').item.json.draft_id, approval_status: 'pending_review' } }) }}"
+      },
+      "id": "node-log-success",
+      "name": "13. HTTP - Record Execution Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2780, 260],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_GROWTHPILOT_API_KEY_CREDENTIAL",
+          "name": "GrowthPilot API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'succeeded', lead_id: $('6. HTTP - Create Lead in Backend').item.json.lead_id, total_score: $('8. HTTP - Score Lead (ICP)').item.json.total_score, qualification_category: $('8. HTTP - Score Lead (ICP)').item.json.qualification_category, draft_id: $('9. HTTP - Generate AI Outreach Draft').item.json.draft_id, approval_status: 'pending_review' }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "node-respond-success",
+      "name": "14. Respond - Workflow Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [3000, 260]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.GROWTHPILOT_API_URL || 'http://127.0.0.1:8000' }}/api/v1/workflows/logs",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ execution_id: $('2. Code - Validate Lead').item.json.execution_id || 'unknown', workflow_name: 'GrowthPilot Lead Automation', raw_email: $('2. Code - Validate Lead').item.json.lead?.email || null, step_name: 'error_handler', status: 'failed', error_message: $json.message || $json.error || 'Upstream API or integration failure after retries' }) }}"
+      },
+      "id": "node-log-failure",
+      "name": "15. HTTP - Record Failure Log",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2100, 560],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_GROWTHPILOT_API_KEY_CREDENTIAL",
+          "name": "GrowthPilot API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'failed', message: 'Workflow encountered an error after retries; logged for review.' }) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "node-respond-error",
+      "name": "16. Respond - Workflow Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [2320, 560]
+    }
+  ],
+  "connections": {
+    "1. Webhook - Receive Lead": {
+      "main": [
+        [{ "node": "2. Code - Validate Lead", "type": "main", "index": 0 }]
+      ]
+    },
+    "2. Code - Validate Lead": {
+      "main": [
+        [{ "node": "3. IF - Is Lead Valid?", "type": "main", "index": 0 }]
+      ]
+    },
+    "3. IF - Is Lead Valid?": {
+      "main": [
+        [{ "node": "4. HTTP - Check Duplicate Lead", "type": "main", "index": 0 }],
+        [{ "node": "3b. HTTP - Log Validation Failure", "type": "main", "index": 0 }]
+      ]
+    },
+    "3b. HTTP - Log Validation Failure": {
+      "main": [
+        [{ "node": "3c. Respond - Validation Error", "type": "main", "index": 0 }]
+      ]
+    },
+    "4. HTTP - Check Duplicate Lead": {
+      "main": [
+        [{ "node": "5. IF - Lead Already Exists?", "type": "main", "index": 0 }],
+        [{ "node": "15. HTTP - Record Failure Log", "type": "main", "index": 0 }]
+      ]
+    },
+    "5. IF - Lead Already Exists?": {
+      "main": [
+        [{ "node": "5b. HTTP - Log Duplicate Skipped", "type": "main", "index": 0 }],
+        [{ "node": "6. HTTP - Create Lead in Backend", "type": "main", "index": 0 }]
+      ]
+    },
+    "5b. HTTP - Log Duplicate Skipped": {
+      "main": [
+        [{ "node": "5c. Respond - Duplicate Skipped", "type": "main", "index": 0 }]
+      ]
+    },
+    "6. HTTP - Create Lead in Backend": {
+      "main": [
+        [{ "node": "7. HTTP - Enrich Lead", "type": "main", "index": 0 }],
+        [{ "node": "15. HTTP - Record Failure Log", "type": "main", "index": 0 }]
+      ]
+    },
+    "7. HTTP - Enrich Lead": {
+      "main": [
+        [{ "node": "8. HTTP - Score Lead (ICP)", "type": "main", "index": 0 }],
+        [{ "node": "15. HTTP - Record Failure Log", "type": "main", "index": 0 }]
+      ]
+    },
+    "8. HTTP - Score Lead (ICP)": {
+      "main": [
+        [{ "node": "9. HTTP - Generate AI Outreach Draft", "type": "main", "index": 0 }],
+        [{ "node": "15. HTTP - Record Failure Log", "type": "main", "index": 0 }]
+      ]
+    },
+    "9. HTTP - Generate AI Outreach Draft": {
+      "main": [
+        [{ "node": "10. Google Sheets - Save Lead & Pending Draft", "type": "main", "index": 0 }],
+        [{ "node": "15. HTTP - Record Failure Log", "type": "main", "index": 0 }]
+      ]
+    },
+    "10. Google Sheets - Save Lead & Pending Draft": {
+      "main": [
+        [{ "node": "11. IF - High Fit Lead?", "type": "main", "index": 0 }],
+        [{ "node": "15. HTTP - Record Failure Log", "type": "main", "index": 0 }]
+      ]
+    },
+    "11. IF - High Fit Lead?": {
+      "main": [
+        [{ "node": "12. Slack - Notify High-Fit Lead", "type": "main", "index": 0 }],
+        [{ "node": "13. HTTP - Record Execution Success", "type": "main", "index": 0 }]
+      ]
+    },
+    "12. Slack - Notify High-Fit Lead": {
+      "main": [
+        [{ "node": "13. HTTP - Record Execution Success", "type": "main", "index": 0 }],
+        [{ "node": "15. HTTP - Record Failure Log", "type": "main", "index": 0 }]
+      ]
+    },
+    "13. HTTP - Record Execution Success": {
+      "main": [
+        [{ "node": "14. Respond - Workflow Success", "type": "main", "index": 0 }]
+      ]
+    },
+    "15. HTTP - Record Failure Log": {
+      "main": [
+        [{ "node": "16. Respond - Workflow Error", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "all"
+  },
+  "versionId": "growthpilot-phase3-v1"
+}

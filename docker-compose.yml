@@ -1,0 +1,49 @@
+# Optional local multi-service deployment for GrowthPilot AI
+# Copy .env.example to .env and populate keys before running:
+#   docker compose up --build
+
+services:
+  api:
+    build: .
+    container_name: growthpilot-api
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    environment:
+      - GROWTHPILOT_DB_PATH=/app/data/growthpilot.db
+    volumes:
+      - growthpilot_data:/app/data
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+
+  dashboard:
+    build: .
+    container_name: growthpilot-dashboard
+    ports:
+      - "8501:8501"
+    env_file:
+      - .env
+    environment:
+      - GROWTHPILOT_DB_PATH=/app/data/growthpilot.db
+    volumes:
+      - growthpilot_data:/app/data
+    depends_on:
+      - api
+    command: streamlit run app/dashboard/app.py --server.address 0.0.0.0 --server.port 8501
+
+  n8n:
+    image: n8nio/n8n:latest
+    container_name: growthpilot-n8n
+    ports:
+      - "5678:5678"
+    environment:
+      - GROWTHPILOT_API_URL=http://api:8000
+      - N8N_SECURE_COOKIE=false
+    depends_on:
+      - api
+    volumes:
+      - n8n_data:/home/node/.n8n
+
+volumes:
+  growthpilot_data:
+  n8n_data:

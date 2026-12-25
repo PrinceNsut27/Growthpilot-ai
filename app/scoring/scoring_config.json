@@ -1,0 +1,86 @@
+{
+  "version": "v1.0",
+  "weights": {
+    "industry_fit": 25,
+    "company_size_fit": 20,
+    "job_role_fit": 25,
+    "geographic_fit": 10,
+    "use_case_fit": 20
+  },
+  "thresholds": {
+    "high_fit_min": 80,
+    "medium_fit_min": 60
+  },
+  "industry_scores": {
+    "SaaS": 25,
+    "IT Services": 23,
+    "Consulting": 22,
+    "Business Process Outsourcing": 24,
+    "Technology": 25,
+    "Financial Services": 12,
+    "Retail": 6,
+    "Hospitality": 4
+  },
+  "company_size_scores": {
+    "Mid-Market Core (50-250)": 20,
+    "Mid-Market Upper (251-1000)": 18,
+    "Enterprise (1000+)": 10,
+    "Micro (1-49)": 6,
+    "Unknown": 0
+  },
+  "decision_maker_scores": {
+    "Executive Decision Maker": 25,
+    "Operational Decision Maker": 24,
+    "Growth & Marketing Leader": 22,
+    "Influencer / Manager": 12,
+    "Individual Contributor / Non-ICP": 4,
+    "Unknown": 0
+  },
+  "geographic_scores": {
+    "United States": 10,
+    "Canada": 10,
+    "United Kingdom": 10,
+    "Germany": 8,
+    "Netherlands": 8,
+    "Australia": 8,
+    "Singapore": 8,
+    "India": 6
+  },
+  "use_case_source_scores": {
+    "Website Demo Request": 10,
+    "Partner Referral": 9,
+    "Google Search": 7,
+    "Webinar": 7,
+    "LinkedIn Ads": 6,
+    "Content Download": 5,
+    "Outbound Campaign": 5,
+    "API Submission": 6
+  },
+  "use_case_keywords": {
+    "high_intent": [
+      "workflow automation",
+      "automate",
+      "approval routing",
+      "crm handoffs",
+      "pipeline automation",
+      "sla escalation",
+      "ticket triage",
+      "sales ops reporting",
+      "revops"
+    ],
+    "medium_intent": [
+      "benchmark",
+      "planning",
+      "webinar",
+      "scaling",
+      "lead routing",
+      "hubspot"
+    ],
+    "negative_intent": [
+      "student",
+      "university assignment",
+      "no immediate project",
+      "newsletter signup"
+    ]
+  }
+}
