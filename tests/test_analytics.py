@@ -260,14 +260,45 @@ def test_streamlit_dashboard_empty_state_demo_load_filters_and_all_sections(
     test_db = tmp_path / "ui_test.db"
     monkeypatch.setenv("GROWTHPILOT_DB_PATH", str(test_db))
 
-    # 1. Empty database renders onboarding state cleanly without exceptions
+    # 1. Empty database renders humanized onboarding state cleanly without exceptions
     at = AppTest.from_file("app/dashboard/app.py", default_timeout=20)
     at.run()
     assert not at.exception
-    assert any("No leads in your workspace yet" in m.value for m in at.markdown)
+    assert any("Your workspace is ready. Add leads to get started." in m.value for m in at.markdown)
+    assert not any("Fictional Records" in m.value for m in at.markdown)
 
-    # 2. Seed sample pipeline (4 leads + 2 drafts + 1 meeting booked) and rerun
+    # 2. Verify unscored leads in DB are automatically enriched and scored (fixes 0 qualified / N/A score)
     db = DatabaseManager(test_db)
+    db.init_db()
+    LeadService(db).create_lead(
+        LeadCreateRequest(
+            first_name="Priya",
+            last_name="Sharma",
+            email="priya.unscored@veridian.example.com",
+            job_title="COO",
+            company_name="Veridian SaaS",
+            industry="SaaS",
+            employee_count=150,
+            country="United States",
+            lead_source="Website Demo Request",
+            use_case_notes="Looking to automate approval routing and CRM handoffs.",
+        )
+    )
+    at_auto = AppTest.from_file("app/dashboard/app.py", default_timeout=20)
+    at_auto.run()
+    assert not at_auto.exception
+    auto_metrics = {m.label: m.value for m in at_auto.metric}
+    assert auto_metrics["Total Leads"] == "1"
+    assert auto_metrics["Qualified Leads"] == "1"
+    assert auto_metrics["High-Fit Leads"] == "1"
+    assert auto_metrics["Average Lead Score"] == "100.0 / 100"
+    assert auto_metrics["Lead Qualification Rate"] == "100.0%"
+    assert any("Sample Workspace Data" in m.value for m in at_auto.markdown)
+
+    # 3. Reset DB, seed full sample pipeline (4 leads + 2 drafts + 1 meeting booked), and test all 5 tabs
+    test_db.unlink()
+    db = DatabaseManager(test_db)
+    db.init_db()
     _seed_sample_pipeline(db)
 
     at = AppTest.from_file("app/dashboard/app.py", default_timeout=20)

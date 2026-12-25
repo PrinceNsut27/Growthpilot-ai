@@ -1,4 +1,4 @@
-"""GrowthPilot AI — Clean B2B Growth & Lead Intelligence SaaS Dashboard.
+"""GrowthPilot AI — B2B Growth & Lead Intelligence Dashboard.
 
 Launch locally:
     streamlit run app/dashboard/app.py
@@ -54,6 +54,7 @@ SAAS_CSS = """
     section[data-testid="stSidebar"] h1,
     section[data-testid="stSidebar"] h2,
     section[data-testid="stSidebar"] h3,
+    section[data-testid="stSidebar"] h4,
     section[data-testid="stSidebar"] p,
     section[data-testid="stSidebar"] label,
     section[data-testid="stSidebar"] span {
@@ -99,7 +100,7 @@ SAAS_CSS = """
     .gp-subtitle {
         font-size: 0.94rem;
         color: #475569;
-        margin-bottom: 14px;
+        margin-bottom: 12px;
     }
     .gp-badge {
         display: inline-block;
@@ -142,64 +143,82 @@ def fmt_score(value: float | None) -> str:
     return f"{value:.1f} / 100" if value is not None else "N/A"
 
 
-def load_demo_dataset(db: DatabaseManager) -> tuple[int, int]:
-    """Import, enrich, and score the bundled synthetic demo dataset."""
+def score_pending_leads(db: DatabaseManager) -> int:
+    """Enrich and score any stored leads that do not yet have a Lead Fit Score."""
+    with db.connection() as conn:
+        rows = conn.execute(
+            """
+            SELECT lead_id FROM leads
+            WHERE current_score IS NULL OR qualification_category IS NULL
+            ORDER BY lead_id ASC
+            """
+        ).fetchall()
+    pending_ids = [int(r["lead_id"]) for r in rows]
+    if not pending_ids:
+        return 0
+    EnrichmentService(db).enrich_all(pending_ids)
+    ICPScoringEngine(db).score_all(pending_ids)
+    return len(pending_ids)
+
+
+def load_sample_leads(db: DatabaseManager) -> tuple[int, int]:
+    """Import, enrich, and score the bundled sample leads dataset."""
     lead_service = LeadService(db)
     summary, imported_ids = lead_service.import_csv_file(SYNTHETIC_CSV_PATH)
     if imported_ids:
         EnrichmentService(db).enrich_all(imported_ids)
         ICPScoringEngine(db).score_all(imported_ids)
+    score_pending_leads(db)
     return summary.imported_count, summary.rejected_count
 
 
-def render_empty_database_state(db: DatabaseManager) -> None:
-    """Display clear onboarding instructions and optional synthetic demo loader."""
+def render_empty_workspace_state(db: DatabaseManager) -> None:
+    """Display clean onboarding guidance when no leads are stored yet."""
     st.markdown(
         """
         <div class="gp-empty-card">
-            <div class="gp-empty-title">No leads in your workspace yet</div>
+            <div class="gp-empty-title">Your workspace is ready. Add leads to get started.</div>
             <p class="gp-empty-body">
-                Import a CSV lead list using the uploader below, send leads through the FastAPI
-                endpoint (<code>POST /api/v1/leads</code> or <code>POST /api/v1/leads/import</code>),
-                or load the bundled synthetic demo dataset to explore the dashboard.
+                Upload a CSV lead list below or load sample leads to explore lead scoring,
+                pipeline tracking, and outreach review.
             </p>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    col_demo, col_csv = st.columns(2)
-    with col_demo:
+    col_sample, col_csv = st.columns(2)
+    with col_sample:
         if SYNTHETIC_CSV_PATH.exists():
-            st.markdown("**Explore with Synthetic Demo Data**")
+            st.markdown("**Start with Sample Leads**")
             st.caption(
-                "Loads clearly labelled fictional B2B leads (no real companies or contacts), "
-                "runs enrichment, and calculates Lead Fit Scores."
+                "Sample records are generated for demonstration and are not real prospects."
             )
-            if st.button("Load Synthetic Demo Data", type="primary", key="empty_load_demo"):
-                with st.spinner("Importing, enriching, and scoring synthetic demo leads..."):
-                    imported, rejected = load_demo_dataset(db)
+            if st.button("Load Sample Leads", type="primary", key="empty_load_sample"):
+                with st.spinner("Loading and scoring sample leads..."):
+                    imported, rejected = load_sample_leads(db)
                 st.success(
-                    f"Loaded {imported} synthetic demo leads ({rejected} invalid/duplicate rows logged)."
+                    f"Loaded and scored {imported} sample leads ({rejected} invalid or duplicate rows skipped)."
                 )
                 st.rerun()
         else:
-            st.info("No demo CSV file was found in `data/synthetic_leads.csv`.")
+            st.info("Sample lead file is not available in this workspace.")
 
     with col_csv:
-        st.markdown("**Import Your Own CSV**")
+        st.markdown("**Import Leads from CSV**")
         uploaded = st.file_uploader(
-            "Upload a CSV file with columns: first_name, email, company_name",
+            "Upload a CSV file (columns: first_name, email, company_name)",
             type=["csv"],
             key="empty_csv_uploader",
         )
-        if uploaded is not None and st.button("Import Uploaded CSV", key="empty_import_btn"):
+        if uploaded is not None and st.button("Import CSV", key="empty_import_btn"):
             csv_text = uploaded.getvalue().decode("utf-8", errors="replace")
             try:
-                summary, imported_ids = LeadService(db).import_csv_content(csv_text)
-                if imported_ids:
-                    EnrichmentService(db).enrich_all(imported_ids)
-                    ICPScoringEngine(db).score_all(imported_ids)
+                with st.spinner("Importing and scoring leads..."):
+                    summary, imported_ids = LeadService(db).import_csv_content(csv_text)
+                    if imported_ids:
+                        EnrichmentService(db).enrich_all(imported_ids)
+                        ICPScoringEngine(db).score_all(imported_ids)
                 st.success(
                     f"Imported {summary.imported_count} leads "
                     f"({summary.rejected_count} skipped as duplicate or invalid)."
@@ -225,6 +244,9 @@ def main() -> None:
     crm_service = CRMService(db)
 
     total_leads_in_db = analytics.get_total_lead_count()
+    if total_leads_in_db > 0:
+        with st.spinner("Updating lead scores..."):
+            score_pending_leads(db)
 
     # Sidebar Navigation & Filters
     st.sidebar.markdown("### GrowthPilot AI")
@@ -270,7 +292,7 @@ def main() -> None:
         placeholder="All countries",
     )
 
-    use_date_filter = st.sidebar.checkbox("Filter by capture date", value=False)
+    use_date_filter = st.sidebar.checkbox("Filter by date", value=False)
     date_from = None
     date_to = None
     if use_date_filter:
@@ -278,30 +300,33 @@ def main() -> None:
         date_from = c1.date_input("From").isoformat()
         date_to = c2.date_input("To").isoformat()
 
-    # Sidebar Data Import / Demo Tools
+    # Sidebar Data Import
     st.sidebar.divider()
-    with st.sidebar.expander("Import Leads"):
+    with st.sidebar.expander("Data & Imports"):
         sb_upload = st.file_uploader("Upload CSV", type=["csv"], key="sidebar_csv_uploader")
         if sb_upload is not None and st.button("Import CSV", key="sidebar_import_btn"):
             csv_text = sb_upload.getvalue().decode("utf-8", errors="replace")
             try:
-                summary, imported_ids = lead_service.import_csv_content(csv_text)
-                if imported_ids:
-                    EnrichmentService(db).enrich_all(imported_ids)
-                    ICPScoringEngine(db).score_all(imported_ids)
+                with st.spinner("Importing and scoring leads..."):
+                    summary, imported_ids = lead_service.import_csv_content(csv_text)
+                    if imported_ids:
+                        EnrichmentService(db).enrich_all(imported_ids)
+                        ICPScoringEngine(db).score_all(imported_ids)
                 st.success(
-                    f"Imported {summary.imported_count} leads ({summary.rejected_count} rejected)."
+                    f"Imported {summary.imported_count} leads ({summary.rejected_count} skipped)."
                 )
                 st.rerun()
             except ValueError as exc:
                 st.error(str(exc))
 
         if total_leads_in_db == 0 and SYNTHETIC_CSV_PATH.exists():
-            if st.button("Load Synthetic Demo Data", key="sidebar_load_demo"):
-                with st.spinner("Loading synthetic demo leads..."):
-                    imported, _ = load_demo_dataset(db)
-                st.success(f"Loaded {imported} synthetic demo leads.")
+            if st.button("Load Sample Leads", key="sidebar_load_sample"):
+                with st.spinner("Loading and scoring sample leads..."):
+                    imported, _ = load_sample_leads(db)
+                st.success(f"Loaded {imported} sample leads.")
                 st.rerun()
+
+        st.caption("Sample records are generated for demonstration and are not real prospects.")
 
     flt = AnalyticsFilter(
         date_from=date_from,
@@ -323,21 +348,18 @@ def main() -> None:
     )
     if kpis["synthetic_lead_count"] > 0:
         st.markdown(
-            '<span class="gp-badge">Demo Dataset: Synthetic B2B Leads (Fictional Records)</span>',
+            '<span class="gp-badge">Sample Workspace Data</span>',
             unsafe_allow_html=True,
         )
 
-    # Empty Database Onboarding State
+    # Empty Workspace State
     if total_leads_in_db == 0:
-        render_empty_database_state(db)
+        render_empty_workspace_state(db)
         return
 
-    # Active Filter Returned 0 Leads Notice
+    # Empty Filtered Result State
     if kpis["total_leads_captured"] == 0:
-        st.warning(
-            "No leads match your active sidebar filters. Clear one or more filters on the left "
-            f"to view all {total_leads_in_db:,} stored leads."
-        )
+        st.info("No leads match your current filters.")
         return
 
     # -------------------------------------------------------------------------
@@ -481,7 +503,7 @@ def main() -> None:
         ]
 
         if not filtered_leads:
-            st.info("No leads match the current search and score filter.")
+            st.info("No leads match your current filters.")
         else:
             table_df = pd.DataFrame(
                 [
@@ -566,13 +588,13 @@ def main() -> None:
                         if res.sync_status == "synced":
                             st.success("Synced to Google Sheets.")
                         else:
-                            st.warning(res.error_message or "Google Sheets is not configured.")
+                            st.warning("Connect Google Sheets credentials to enable syncing.")
                     if b2.button("Sync to HubSpot"):
                         res = crm_service.sync_to_hubspot(lead_id)
                         if res.sync_status == "synced":
                             st.success("Synced to HubSpot.")
                         else:
-                            st.info(res.error_message or "HubSpot is optional and not configured.")
+                            st.info("Connect HubSpot credentials to enable optional syncing.")
 
                     st.markdown("**Automation Activity**")
                     activities = crm_service.get_lead_activities(lead_id)
@@ -588,18 +610,14 @@ def main() -> None:
     # -------------------------------------------------------------------------
     elif section == "AI Email Assistant":
         st.caption(
-            "Review, edit, and approve personalized outreach drafts. Emails are never sent automatically."
+            "Review, edit, and approve outreach drafts before sending. Emails are never sent automatically."
         )
         drafts = personalization_service.list_drafts(limit=200)
         leads_map = {r["lead_id"]: r for r in data["leads"]}
 
         visible_drafts = [d for d in drafts if d.lead_id in leads_map]
         if not visible_drafts:
-            st.info(
-                "No outreach drafts available yet for the selected leads. "
-                "Generate drafts via the API (`POST /api/v1/personalization/generate`) "
-                "or the n8n workflow to review and approve them here."
-            )
+            st.info("Your outreach drafts will appear here once generated.")
         else:
             draft_options = {
                 f"{leads_map[d.lead_id]['first_name']} {leads_map[d.lead_id]['last_name']} "
@@ -623,7 +641,7 @@ def main() -> None:
                     f"**Approval Status:** {draft.approval_status.replace('_', ' ').title()}"
                 )
                 st.markdown("#### Qualification Reason")
-                st.info(prospect.get("score_explanation") or "No score explanation recorded.")
+                st.info(prospect.get("score_explanation") or "No score explanation available.")
 
             with col_editor:
                 st.markdown("#### Review & Edit Email Draft")
