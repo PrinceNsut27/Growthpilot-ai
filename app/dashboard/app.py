@@ -16,6 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from app.config import SYNTHETIC_CSV_PATH  # noqa: E402
 from app.crm.service import CRMService  # noqa: E402
 from app.dashboard.charts import (  # noqa: E402
     build_conversion_by_source_chart,
@@ -30,33 +31,104 @@ from app.dashboard.charts import (  # noqa: E402
 from app.database import DatabaseManager  # noqa: E402
 from app.models import CRM_STAGE_LABELS, CRM_STAGE_ORDER  # noqa: E402
 from app.personalization.service import PersonalizationService  # noqa: E402
+from app.scoring.icp_scoring import ICPScoringEngine  # noqa: E402
 from app.services.analytics_service import AnalyticsFilter, AnalyticsService  # noqa: E402
+from app.services.enrichment_service import EnrichmentService  # noqa: E402
 from app.services.lead_service import LeadService  # noqa: E402
 
 SAAS_CSS = """
 <style>
-    .stApp { background-color: #F8FAFC; color: #0F172A; }
-    section[data-testid="stSidebar"] { background-color: #FFFFFF; border-right: 1px solid #E2E8F0; }
+    .stApp, .stApp p, .stApp span, .stApp label, .stApp li, .stApp div {
+        color: #0F172A;
+    }
+    .stApp {
+        background-color: #F8FAFC;
+    }
+    header[data-testid="stHeader"] {
+        background-color: #F8FAFC;
+    }
+    section[data-testid="stSidebar"] {
+        background-color: #FFFFFF;
+        border-right: 1px solid #CBD5E1;
+    }
+    section[data-testid="stSidebar"] h1,
+    section[data-testid="stSidebar"] h2,
+    section[data-testid="stSidebar"] h3,
+    section[data-testid="stSidebar"] p,
+    section[data-testid="stSidebar"] label,
+    section[data-testid="stSidebar"] span {
+        color: #0F172A !important;
+    }
+    section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] label,
+    section[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {
+        color: #1E293B !important;
+        font-weight: 600 !important;
+        font-size: 0.86rem !important;
+    }
+    section[data-testid="stSidebar"] [data-baseweb="select"] > div,
+    section[data-testid="stSidebar"] input {
+        background-color: #FFFFFF !important;
+        color: #0F172A !important;
+        border-color: #CBD5E1 !important;
+    }
     div[data-testid="stMetric"] {
         background-color: #FFFFFF;
         border: 1px solid #E2E8F0;
         border-radius: 10px;
         padding: 14px 18px;
     }
-    div[data-testid="stMetricLabel"] { color: #475569; font-size: 0.85rem; font-weight: 500; }
-    div[data-testid="stMetricValue"] { color: #0F172A; font-size: 1.6rem; font-weight: 600; }
-    .gp-header { font-size: 1.65rem; font-weight: 600; color: #0F172A; margin-bottom: 2px; }
-    .gp-subtitle { font-size: 0.92rem; color: #64748B; margin-bottom: 16px; }
+    div[data-testid="stMetricLabel"], div[data-testid="stMetricLabel"] p {
+        color: #334155 !important;
+        font-size: 0.86rem !important;
+        font-weight: 600 !important;
+    }
+    div[data-testid="stMetricValue"], div[data-testid="stMetricValue"] div {
+        color: #0F172A !important;
+        font-size: 1.65rem !important;
+        font-weight: 700 !important;
+    }
+    div[data-testid="stCaptionContainer"] p {
+        color: #475569 !important;
+    }
+    .gp-header {
+        font-size: 1.65rem;
+        font-weight: 700;
+        color: #0F172A;
+        margin-bottom: 2px;
+    }
+    .gp-subtitle {
+        font-size: 0.94rem;
+        color: #475569;
+        margin-bottom: 14px;
+    }
     .gp-badge {
         display: inline-block;
-        padding: 2px 10px;
+        padding: 3px 10px;
         border-radius: 999px;
         font-size: 0.78rem;
-        font-weight: 500;
+        font-weight: 600;
         background-color: #EFF6FF;
-        color: #1D4ED8;
+        color: #1D4ED8 !important;
         border: 1px solid #BFDBFE;
-        margin-bottom: 12px;
+        margin-bottom: 14px;
+    }
+    .gp-empty-card {
+        background-color: #FFFFFF;
+        border: 1px solid #CBD5E1;
+        border-radius: 10px;
+        padding: 20px 24px;
+        margin-bottom: 18px;
+    }
+    .gp-empty-title {
+        font-size: 1.08rem;
+        font-weight: 600;
+        color: #0F172A;
+        margin-bottom: 6px;
+    }
+    .gp-empty-body {
+        font-size: 0.92rem;
+        color: #334155;
+        margin-bottom: 0;
     }
 </style>
 """
@@ -68,6 +140,73 @@ def fmt_pct(value: float | None) -> str:
 
 def fmt_score(value: float | None) -> str:
     return f"{value:.1f} / 100" if value is not None else "N/A"
+
+
+def load_demo_dataset(db: DatabaseManager) -> tuple[int, int]:
+    """Import, enrich, and score the bundled synthetic demo dataset."""
+    lead_service = LeadService(db)
+    summary, imported_ids = lead_service.import_csv_file(SYNTHETIC_CSV_PATH)
+    if imported_ids:
+        EnrichmentService(db).enrich_all(imported_ids)
+        ICPScoringEngine(db).score_all(imported_ids)
+    return summary.imported_count, summary.rejected_count
+
+
+def render_empty_database_state(db: DatabaseManager) -> None:
+    """Display clear onboarding instructions and optional synthetic demo loader."""
+    st.markdown(
+        """
+        <div class="gp-empty-card">
+            <div class="gp-empty-title">No leads in your workspace yet</div>
+            <p class="gp-empty-body">
+                Import a CSV lead list using the uploader below, send leads through the FastAPI
+                endpoint (<code>POST /api/v1/leads</code> or <code>POST /api/v1/leads/import</code>),
+                or load the bundled synthetic demo dataset to explore the dashboard.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    col_demo, col_csv = st.columns(2)
+    with col_demo:
+        if SYNTHETIC_CSV_PATH.exists():
+            st.markdown("**Explore with Synthetic Demo Data**")
+            st.caption(
+                "Loads clearly labelled fictional B2B leads (no real companies or contacts), "
+                "runs enrichment, and calculates Lead Fit Scores."
+            )
+            if st.button("Load Synthetic Demo Data", type="primary", key="empty_load_demo"):
+                with st.spinner("Importing, enriching, and scoring synthetic demo leads..."):
+                    imported, rejected = load_demo_dataset(db)
+                st.success(
+                    f"Loaded {imported} synthetic demo leads ({rejected} invalid/duplicate rows logged)."
+                )
+                st.rerun()
+        else:
+            st.info("No demo CSV file was found in `data/synthetic_leads.csv`.")
+
+    with col_csv:
+        st.markdown("**Import Your Own CSV**")
+        uploaded = st.file_uploader(
+            "Upload a CSV file with columns: first_name, email, company_name",
+            type=["csv"],
+            key="empty_csv_uploader",
+        )
+        if uploaded is not None and st.button("Import Uploaded CSV", key="empty_import_btn"):
+            csv_text = uploaded.getvalue().decode("utf-8", errors="replace")
+            try:
+                summary, imported_ids = LeadService(db).import_csv_content(csv_text)
+                if imported_ids:
+                    EnrichmentService(db).enrich_all(imported_ids)
+                    ICPScoringEngine(db).score_all(imported_ids)
+                st.success(
+                    f"Imported {summary.imported_count} leads "
+                    f"({summary.rejected_count} skipped as duplicate or invalid)."
+                )
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
 
 
 def main() -> None:
@@ -85,6 +224,8 @@ def main() -> None:
     personalization_service = PersonalizationService(db)
     crm_service = CRMService(db)
 
+    total_leads_in_db = analytics.get_total_lead_count()
+
     # Sidebar Navigation & Filters
     st.sidebar.markdown("### GrowthPilot AI")
     section = st.sidebar.radio(
@@ -100,9 +241,36 @@ def main() -> None:
     )
 
     st.sidebar.divider()
-    st.sidebar.markdown("**Filters**")
+    st.sidebar.markdown("#### Filters")
     opts = analytics.get_filter_options()
-    use_date_filter = st.sidebar.checkbox("Filter by date", value=False)
+
+    selected_sources = st.sidebar.multiselect(
+        "Acquisition Source",
+        options=opts["lead_sources"],
+        placeholder="All sources",
+    )
+    selected_industries = st.sidebar.multiselect(
+        "Industry",
+        options=opts["industries"],
+        placeholder="All industries",
+    )
+    selected_sizes = st.sidebar.multiselect(
+        "Company Size",
+        options=opts["company_sizes"],
+        placeholder="All sizes",
+    )
+    selected_categories = st.sidebar.multiselect(
+        "Lead Category",
+        options=opts["qualification_categories"],
+        placeholder="All categories",
+    )
+    selected_countries = st.sidebar.multiselect(
+        "Country",
+        options=opts["countries"],
+        placeholder="All countries",
+    )
+
+    use_date_filter = st.sidebar.checkbox("Filter by capture date", value=False)
     date_from = None
     date_to = None
     if use_date_filter:
@@ -110,16 +278,37 @@ def main() -> None:
         date_from = c1.date_input("From").isoformat()
         date_to = c2.date_input("To").isoformat()
 
-    selected_industries = st.sidebar.multiselect("Industry", opts["industries"])
-    selected_countries = st.sidebar.multiselect("Country", opts["countries"])
-    selected_sources = st.sidebar.multiselect("Acquisition Source", opts["lead_sources"])
-    selected_categories = st.sidebar.multiselect("Lead Category", opts["qualification_categories"])
+    # Sidebar Data Import / Demo Tools
+    st.sidebar.divider()
+    with st.sidebar.expander("Import Leads"):
+        sb_upload = st.file_uploader("Upload CSV", type=["csv"], key="sidebar_csv_uploader")
+        if sb_upload is not None and st.button("Import CSV", key="sidebar_import_btn"):
+            csv_text = sb_upload.getvalue().decode("utf-8", errors="replace")
+            try:
+                summary, imported_ids = lead_service.import_csv_content(csv_text)
+                if imported_ids:
+                    EnrichmentService(db).enrich_all(imported_ids)
+                    ICPScoringEngine(db).score_all(imported_ids)
+                st.success(
+                    f"Imported {summary.imported_count} leads ({summary.rejected_count} rejected)."
+                )
+                st.rerun()
+            except ValueError as exc:
+                st.error(str(exc))
+
+        if total_leads_in_db == 0 and SYNTHETIC_CSV_PATH.exists():
+            if st.button("Load Synthetic Demo Data", key="sidebar_load_demo"):
+                with st.spinner("Loading synthetic demo leads..."):
+                    imported, _ = load_demo_dataset(db)
+                st.success(f"Loaded {imported} synthetic demo leads.")
+                st.rerun()
 
     flt = AnalyticsFilter(
         date_from=date_from,
         date_to=date_to,
         industries=selected_industries or None,
         countries=selected_countries or None,
+        company_sizes=selected_sizes or None,
         lead_sources=selected_sources or None,
         qualification_categories=selected_categories or None,
     )
@@ -134,9 +323,22 @@ def main() -> None:
     )
     if kpis["synthetic_lead_count"] > 0:
         st.markdown(
-            '<span class="gp-badge">Demo Dataset: Synthetic B2B Leads</span>',
+            '<span class="gp-badge">Demo Dataset: Synthetic B2B Leads (Fictional Records)</span>',
             unsafe_allow_html=True,
         )
+
+    # Empty Database Onboarding State
+    if total_leads_in_db == 0:
+        render_empty_database_state(db)
+        return
+
+    # Active Filter Returned 0 Leads Notice
+    if kpis["total_leads_captured"] == 0:
+        st.warning(
+            "No leads match your active sidebar filters. Clear one or more filters on the left "
+            f"to view all {total_leads_in_db:,} stored leads."
+        )
+        return
 
     # -------------------------------------------------------------------------
     # 1. OVERVIEW
@@ -279,7 +481,7 @@ def main() -> None:
         ]
 
         if not filtered_leads:
-            st.info("No leads match the current search and filters.")
+            st.info("No leads match the current search and score filter.")
         else:
             table_df = pd.DataFrame(
                 [
@@ -395,7 +597,8 @@ def main() -> None:
         if not visible_drafts:
             st.info(
                 "No outreach drafts available yet for the selected leads. "
-                "Generate drafts via the API or automation workflow to review and approve them here."
+                "Generate drafts via the API (`POST /api/v1/personalization/generate`) "
+                "or the n8n workflow to review and approve them here."
             )
         else:
             draft_options = {

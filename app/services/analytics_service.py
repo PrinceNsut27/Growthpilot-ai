@@ -39,6 +39,7 @@ class AnalyticsFilter:
     date_to: str | None = None
     industries: list[str] | None = None
     countries: list[str] | None = None
+    company_sizes: list[str] | None = None
     lead_sources: list[str] | None = None
     qualification_categories: list[str] | None = None
 
@@ -49,36 +50,49 @@ class AnalyticsService:
     def __init__(self, db: DatabaseManager) -> None:
         self.db = db
 
+    def get_total_lead_count(self) -> int:
+        """Return total unfiltered leads stored in the database."""
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT COUNT(*) FROM leads").fetchone()
+        return int(row[0]) if row else 0
+
     def get_filter_options(self) -> dict[str, list[str]]:
         """Return distinct filter values present in the database."""
         with self.db.connection() as conn:
             industries = [
                 r[0]
                 for r in conn.execute(
-                    "SELECT DISTINCT industry FROM leads WHERE industry IS NOT NULL ORDER BY industry"
+                    "SELECT DISTINCT industry FROM leads WHERE industry IS NOT NULL AND TRIM(industry) != '' ORDER BY industry"
                 ).fetchall()
             ]
             countries = [
                 r[0]
                 for r in conn.execute(
-                    "SELECT DISTINCT country FROM leads WHERE country IS NOT NULL ORDER BY country"
+                    "SELECT DISTINCT country FROM leads WHERE country IS NOT NULL AND TRIM(country) != '' ORDER BY country"
+                ).fetchall()
+            ]
+            company_sizes = [
+                r[0]
+                for r in conn.execute(
+                    "SELECT DISTINCT company_size_band FROM leads WHERE company_size_band IS NOT NULL AND TRIM(company_size_band) != '' ORDER BY company_size_band"
                 ).fetchall()
             ]
             sources = [
                 r[0]
                 for r in conn.execute(
-                    "SELECT DISTINCT lead_source FROM leads WHERE lead_source IS NOT NULL ORDER BY lead_source"
+                    "SELECT DISTINCT lead_source FROM leads WHERE lead_source IS NOT NULL AND TRIM(lead_source) != '' ORDER BY lead_source"
                 ).fetchall()
             ]
             categories = [
                 r[0]
                 for r in conn.execute(
-                    "SELECT DISTINCT qualification_category FROM leads WHERE qualification_category IS NOT NULL ORDER BY qualification_category"
+                    "SELECT DISTINCT qualification_category FROM leads WHERE qualification_category IS NOT NULL AND TRIM(qualification_category) != '' ORDER BY qualification_category"
                 ).fetchall()
             ]
         return {
             "industries": industries,
             "countries": countries,
+            "company_sizes": company_sizes,
             "lead_sources": sources,
             "qualification_categories": categories,
         }
@@ -103,6 +117,10 @@ class AnalyticsService:
             placeholders = ",".join("?" for _ in flt.countries)
             clauses.append(f"l.country IN ({placeholders})")
             params.extend(flt.countries)
+        if flt.company_sizes:
+            placeholders = ",".join("?" for _ in flt.company_sizes)
+            clauses.append(f"l.company_size_band IN ({placeholders})")
+            params.extend(flt.company_sizes)
         if flt.lead_sources:
             placeholders = ",".join("?" for _ in flt.lead_sources)
             clauses.append(f"l.lead_source IN ({placeholders})")

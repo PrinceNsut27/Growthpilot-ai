@@ -249,3 +249,62 @@ def test_crm_stages_google_sheets_and_optional_hubspot(tmp_path: Path) -> None:
     sync_resp = client.get(f"/api/v1/crm/sync-logs?lead_id={ids[0]}")
     assert sync_resp.status_code == 200
     assert len(sync_resp.json()) == 2
+
+
+def test_streamlit_dashboard_empty_state_demo_load_filters_and_all_sections(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Headless Streamlit AppTest covering empty DB, demo loading, company size filter, and all 5 sections."""
+    from streamlit.testing.v1 import AppTest
+
+    test_db = tmp_path / "ui_test.db"
+    monkeypatch.setenv("GROWTHPILOT_DB_PATH", str(test_db))
+
+    # 1. Empty database renders onboarding state cleanly without exceptions
+    at = AppTest.from_file("app/dashboard/app.py", default_timeout=20)
+    at.run()
+    assert not at.exception
+    assert any("No leads in your workspace yet" in m.value for m in at.markdown)
+
+    # 2. Seed sample pipeline (4 leads + 2 drafts + 1 meeting booked) and rerun
+    db = DatabaseManager(test_db)
+    _seed_sample_pipeline(db)
+
+    at = AppTest.from_file("app/dashboard/app.py", default_timeout=20)
+    at.run()
+    assert not at.exception
+
+    # Overview metrics match DB records (4 Total, 4 Qualified, 2 High-Fit, 76.2 / 100, 1 Meeting, 100.0%)
+    metrics_by_label = {m.label: m.value for m in at.metric}
+    assert metrics_by_label["Total Leads"] == "4"
+    assert metrics_by_label["Qualified Leads"] == "4"
+    assert metrics_by_label["High-Fit Leads"] == "2"
+    assert metrics_by_label["Meetings Booked"] == "1"
+    assert metrics_by_label["Lead Qualification Rate"] == "100.0%"
+
+    # Dynamic filters populated (Source, Industry, Company Size, Lead Category, Country)
+    ms_by_label = {ms.label: ms for ms in at.sidebar.multiselect}
+    assert "SaaS" in ms_by_label["Industry"].options
+    assert "Mid-Market Core (50-250)" in ms_by_label["Company Size"].options
+    assert "Website Demo Request" in ms_by_label["Acquisition Source"].options
+    assert "High Fit" in ms_by_label["Lead Category"].options
+
+    # Apply Company Size filter -> only 2 Mid-Market Core leads
+    ms_by_label["Company Size"].select("Mid-Market Core (50-250)").run()
+    assert not at.exception
+    filtered_metrics = {m.label: m.value for m in at.metric}
+    assert filtered_metrics["Total Leads"] == "2"
+    assert filtered_metrics["High-Fit Leads"] == "2"
+
+    # Clear filter and navigate through all 5 dashboard sections cleanly
+    ms_by_label = {ms.label: ms for ms in at.sidebar.multiselect}
+    ms_by_label["Company Size"].set_value([]).run()
+    for section_name in [
+        "Overview",
+        "Lead Performance",
+        "Lead Journey",
+        "Lead Management",
+        "AI Email Assistant",
+    ]:
+        at.sidebar.radio[0].set_value(section_name).run()
+        assert not at.exception, f"Section '{section_name}' raised an exception"

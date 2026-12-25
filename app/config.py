@@ -10,12 +10,18 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_DB_PATH = BASE_DIR / "data" / "growthpilot.db"
 SCHEMA_PATH = BASE_DIR / "database" / "schema.sql"
 SCORING_CONFIG_PATH = BASE_DIR / "app" / "scoring" / "scoring_config.json"
+SYNTHETIC_CSV_PATH = BASE_DIR / "data" / "synthetic_leads.csv"
 
 
 def get_db_path() -> Path:
-    """Return the active SQLite database path (configurable via env var)."""
+    """Return the active SQLite database path (resolving relative env paths from project root)."""
     env_path = os.getenv("GROWTHPILOT_DB_PATH")
-    return Path(env_path) if env_path else DEFAULT_DB_PATH
+    if not env_path:
+        return DEFAULT_DB_PATH
+    if env_path == ":memory:":
+        return Path(env_path)
+    candidate = Path(env_path)
+    return candidate if candidate.is_absolute() else (BASE_DIR / candidate)
 
 
 def get_openai_api_key() -> str | None:
